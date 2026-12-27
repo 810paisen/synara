@@ -1,4 +1,5 @@
-import type { ExternalMcpCapability, RuntimeMode } from "@synara/contracts";
+import type { ExternalMcpCapability, ProviderKind, RuntimeMode } from "@synara/contracts";
+import { providerSupportsDelegatedRuntimeMode } from "@synara/shared/runtimeMode";
 
 import { GatewayToolError } from "../agentGateway/toolRuntime.ts";
 
@@ -12,10 +13,17 @@ export interface ExternalMcpRuntimePolicy {
 export function resolveExternalMcpRuntimePolicy(input: {
   readonly requestedEnvironment?: "local" | "worktree";
   readonly requestedRuntimeMode?: RuntimeMode;
+  readonly provider?: ProviderKind;
   readonly capabilities: ReadonlySet<ExternalMcpCapability | string>;
 }): ExternalMcpRuntimePolicy {
   const environment = input.requestedEnvironment ?? "worktree";
-  const runtimeMode = input.requestedRuntimeMode ?? "approval-required";
+  const runtimeMode =
+    input.requestedRuntimeMode ??
+    (input.provider !== undefined &&
+    !providerSupportsDelegatedRuntimeMode(input.provider, "approval-required") &&
+    input.capabilities.has("runtime:full-access")
+      ? "full-access"
+      : "approval-required");
   if (runtimeMode === "auto") {
     throw new GatewayToolError(
       "capability_denied",

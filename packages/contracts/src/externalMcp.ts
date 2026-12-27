@@ -18,6 +18,7 @@ export const ExternalMcpCapability = Schema.Literals([
   "tasks:wait",
   "tasks:read",
   "tasks:message",
+  "tasks:approve",
   "tasks:read-project",
   "runtime:local",
   "runtime:full-access",
@@ -174,3 +175,21 @@ export const ExternalMcpWaitTaskInput = Schema.Struct({
   ),
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export type ExternalMcpWaitTaskInput = typeof ExternalMcpWaitTaskInput.Type;
+
+export const ExternalMcpListTasksInput = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
+  status: Schema.optional(Schema.Literals(["running", "waiting_for_approval", "done", "failed"])),
+  includeArchived: Schema.optional(Schema.Boolean),
+  limit: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).check(Schema.isLessThanOrEqualTo(200)),
+  ),
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export type ExternalMcpListTasksInput = typeof ExternalMcpListTasksInput.Type;
+
+export const ExternalMcpRespondApprovalInput = Schema.Struct({
+  threadId: ThreadId,
+  requestId: TrimmedNonEmptyString,
+  decision: Schema.Literals(["approve", "deny", "accept", "decline", "acceptForSession", "cancel"]),
+  lifecycleGeneration: Schema.optional(TrimmedNonEmptyString),
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export type ExternalMcpRespondApprovalInput = typeof ExternalMcpRespondApprovalInput.Type;

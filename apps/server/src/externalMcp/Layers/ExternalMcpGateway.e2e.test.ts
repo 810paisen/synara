@@ -479,6 +479,7 @@ describe("external MCP gateway stdio flow", () => {
           "synara_overview",
           "synara_capabilities",
           "synara_list_allowed_projects",
+          "synara_list_tasks",
           "synara_create_task",
           "synara_wait_for_task",
           "synara_read_task",

@@ -214,6 +214,9 @@ export interface ExternalMcpRepositoryShape {
     readonly integrationId: string;
     readonly threadId: string;
   }) => Effect.Effect<ExternalMcpTaskRecord | null, Error>;
+  readonly listTasks: (
+    integrationId: string,
+  ) => Effect.Effect<ReadonlyArray<ExternalMcpTaskRecord>, Error>;
 }
 
 export class ExternalMcpRepository extends ServiceMap.Service<

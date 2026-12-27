@@ -14,7 +14,9 @@ running inside Synara.
 | External MCP  | Another paired local application        | User-created integration with selected projects, scopes, limits, and revocable credentials |
 
 Use External MCP when work begins outside Synara but should execute through Synara's durable task
-and worktree pipeline.
+and worktree pipeline. A manager agent can list projects and tasks, start Antigravity, Codex, or
+Claude work, watch status, approve pending requests, and collect the result while the desktop app
+stays open.
 
 ## Create the integration
 
@@ -136,14 +138,21 @@ The advertised catalog is filtered by the integration's granted scopes. It expos
   availability, granted scopes, safe defaults, limits, and suggested next steps.
 - `synara_capabilities` — provider/model construction and safety limits for an allowed project.
 - `synara_list_allowed_projects` — only projects selected by the user.
+- `synara_list_tasks` — permitted tasks with status `running`, `waiting_for_approval`, `done`,
+  or `failed`. Without `tasks:read-project` this lists only tasks the integration created.
 - `synara_create_task` — one task per stable `requestId`.
 - `synara_wait_for_task` — wait for an authorized task without changing it.
 - `synara_read_task` — read tasks created by the integration. Reading other tasks requires the
-  separate `tasks:read-project` scope.
+  separate `tasks:read-project` scope. The result includes the latest assistant reply, pending
+  approval details, and a working-tree/branch diff summary when Git can read the task checkout.
 - `synara_send_message` queues a follow-up behind the current turn or starts an idle task.
   Enable **Send follow-up messages** (`tasks:message`, off by default) when creating the
   integration. It requires `tasks:read` and respects task ownership, project and runtime
   permissions. Archived tasks, subagents and auto execution are excluded.
+- `synara_respond_approval` approves or denies one pending approval. Enable **Approve or deny
+  pending requests** (`tasks:approve`, off by default). Pass `threadId`, the `requestId` from
+  `synara_read_task` `pendingApprovals`, and `decision` (`approve`/`deny`, or the native
+  `accept`/`decline`/`acceptForSession`/`cancel`).
 
 Pass `threadId` and `message` (up to 100,000 characters). Supply an optional `requestId` (up to
 256 characters) to retry safely. The same integration, thread and key return the original
@@ -152,7 +161,10 @@ the message. Acceptance does not mean the turn has finished.
 
 Creation requires an explicit `projectId`, `provider`, `model`, `prompt`, and stable `requestId`.
 The default environment is a managed worktree and the default runtime is approval-required. Local
-checkout execution and full-access execution are independent, explicit scopes.
+checkout execution and full-access execution are independent, explicit scopes. Antigravity tasks
+created through External MCP run only in full-access mode: enable **Run without approval prompts**
+and omit `runtimeMode`, or pass `runtimeMode: "full-access"`. Codex and Claude can stay on the
+approval-required default.
 
 ## Security and lifecycle
 
@@ -174,6 +186,11 @@ checkout execution and full-access execution are independent, explicit scopes.
   plan is rejected.
 - Revoke an integration from **Settings → Integrations**. Revocation takes effect immediately; pair
   a newly created integration before using the bridge again.
+
+Stdio is the supported client transport. The same JSON-RPC catalog is also available at
+`POST http://127.0.0.1:<port>/mcp/external` with `Authorization: Bearer <paired credential>`.
+That HTTP endpoint stays loopback-only, requires the paired token, and is disabled when Synara
+is bound for remote or published access.
 
 The stdio bridge re-reads Synara's private runtime-state file on each request and requires the
 loopback process to answer a fresh HMAC challenge before it sends a credential or pairing code. It

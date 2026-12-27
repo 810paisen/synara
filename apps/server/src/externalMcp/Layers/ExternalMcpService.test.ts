@@ -131,6 +131,22 @@ describe("ExternalMcpService", () => {
     );
   });
 
+  it("requires tasks:read before granting tasks:approve", async () => {
+    await run(
+      Effect.gen(function* () {
+        const service = yield* loadServiceWithProject;
+        const result = yield* service
+          .createIntegration({
+            name: "Approve without read",
+            projectIds: [ProjectId.makeUnsafe("project-allowed")],
+            capabilities: ["projects:read", "tasks:approve"],
+          })
+          .pipe(Effect.exit);
+        expect(result._tag).toBe("Failure");
+      }),
+    );
+  });
+
   it("requires at least one project when the scope is selected", async () => {
     await run(
       Effect.gen(function* () {

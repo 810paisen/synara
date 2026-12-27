@@ -88,6 +88,7 @@ describe("external MCP overview", () => {
       "Call synara_capabilities with a projectId to list the exact provider/model targets available to this integration.",
       "Create work with synara_create_task.",
       "Follow permitted work with synara_wait_for_task.",
+      "List permitted tasks with synara_list_tasks.",
       "Read permitted task results with synara_read_task.",
     ]);
   });
