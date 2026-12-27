@@ -72,6 +72,7 @@ export function ExternalMcpSettingsPanel(props: { active: boolean }) {
   const [manualOpen, setManualOpen] = useState(false);
   const [allowProjectRead, setAllowProjectRead] = useState(false);
   const [allowMessages, setAllowMessages] = useState(false);
+  const [allowApprove, setAllowApprove] = useState(false);
   const [allowLocal, setAllowLocal] = useState(false);
   const [allowFullAccess, setAllowFullAccess] = useState(false);
   const [allowComputerControl, setAllowComputerControl] = useState(false);
@@ -95,11 +96,19 @@ export function ExternalMcpSettingsPanel(props: { active: boolean }) {
     const next = [...CORE_CAPABILITIES];
     if (allowProjectRead) next.push("tasks:read-project");
     if (allowMessages) next.push("tasks:message");
+    if (allowApprove) next.push("tasks:approve");
     if (allowLocal) next.push("runtime:local");
     if (allowFullAccess) next.push("runtime:full-access");
     if (allowComputerControl) next.push("computer:control");
     return next;
-  }, [allowComputerControl, allowFullAccess, allowLocal, allowMessages, allowProjectRead]);
+  }, [
+    allowApprove,
+    allowComputerControl,
+    allowFullAccess,
+    allowLocal,
+    allowMessages,
+    allowProjectRead,
+  ]);
 
   const createMutation = useMutation({
     mutationFn: () =>
@@ -116,6 +125,7 @@ export function ExternalMcpSettingsPanel(props: { active: boolean }) {
       }),
     onSuccess: (result) => {
       setAllowMessages(false);
+      setAllowApprove(false);
       setManualOpen(false);
       setSetup(result);
       void queryClient.invalidateQueries({ queryKey: INTEGRATIONS_QUERY_KEY });
@@ -365,6 +375,21 @@ export function ExternalMcpSettingsPanel(props: { active: boolean }) {
                   checked={allowMessages}
                   onCheckedChange={setAllowMessages}
                   aria-label={t("settings:externalPermission_sendMessages")}
+                />
+              </div>
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <div className="text-ui leading-snug font-medium">
+                    {t("settings:externalPermission_approve")}
+                  </div>
+                  <div className="mt-0.5 text-ui-sm leading-relaxed text-muted-foreground">
+                    {t("settings:externalPermission_approveDescription")}
+                  </div>
+                </div>
+                <Switch
+                  checked={allowApprove}
+                  onCheckedChange={setAllowApprove}
+                  aria-label={t("settings:externalPermission_approve")}
                 />
               </div>
               <div className="flex items-start justify-between gap-4">

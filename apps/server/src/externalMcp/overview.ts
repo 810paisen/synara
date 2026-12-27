@@ -77,7 +77,13 @@ export function buildExternalMcpOverviewNextSteps(
     ...(capabilities.has("tasks:create") ? ["Create work with synara_create_task."] : []),
     ...(capabilities.has("tasks:wait") ? ["Follow permitted work with synara_wait_for_task."] : []),
     ...(capabilities.has("tasks:read")
-      ? ["Read permitted task results with synara_read_task."]
+      ? [
+          "List permitted tasks with synara_list_tasks.",
+          "Read permitted task results with synara_read_task.",
+        ]
+      : []),
+    ...(capabilities.has("tasks:approve")
+      ? ["Approve or deny a pending request with synara_respond_approval."]
       : []),
   ];
 }

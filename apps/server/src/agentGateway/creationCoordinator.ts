@@ -671,6 +671,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
               ? resolveExternalMcpRuntimePolicy({
                   ...(spec.environment ? { requestedEnvironment: spec.environment } : {}),
                   ...(spec.runtimeMode ? { requestedRuntimeMode: spec.runtimeMode } : {}),
+                  provider: spec.target.provider,
                   capabilities: context.capabilities,
                 })
               : null;

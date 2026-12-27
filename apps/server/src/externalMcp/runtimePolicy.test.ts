@@ -49,6 +49,21 @@ describe("external MCP runtime policy", () => {
     ).toThrow(/only to Codex and Claude sessions/);
   });
 
+  it("selects full-access for Antigravity when that scope is granted and no mode was requested", () => {
+    expect(
+      resolveExternalMcpRuntimePolicy({
+        provider: "antigravity",
+        capabilities: new Set(["tasks:create", "runtime:full-access"]),
+      }),
+    ).toEqual({ environment: "worktree", runtimeMode: "full-access" });
+    expect(
+      resolveExternalMcpRuntimePolicy({
+        provider: "antigravity",
+        capabilities: new Set(["tasks:create"]),
+      }),
+    ).toEqual({ environment: "worktree", runtimeMode: "approval-required" });
+  });
+
   it("allows each elevated runtime choice only with the matching scope", () => {
     expect(
       resolveExternalMcpRuntimePolicy({

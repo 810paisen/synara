@@ -676,6 +676,16 @@ export const makeExternalMcpRepository = Effect.gen(function* () {
       Effect.mapError(repositoryError("getTask")),
     );
 
+  const listTasks: ExternalMcpRepositoryShape["listTasks"] = (integrationId) =>
+    sql<ExternalMcpTaskRecord>`
+      SELECT integration_id AS "integrationId", operation_id AS "operationId",
+        request_id AS "requestId", thread_id AS "threadId", project_id AS "projectId",
+        status, created_at AS "createdAt", updated_at AS "updatedAt"
+      FROM external_mcp_tasks
+      WHERE integration_id = ${integrationId}
+      ORDER BY updated_at DESC, thread_id ASC
+    `.pipe(Effect.mapError(repositoryError("listTasks")));
+
   return {
     listActiveProjects,
     createIntegration,
@@ -702,6 +712,7 @@ export const makeExternalMcpRepository = Effect.gen(function* () {
     registerTask,
     markTaskStatus,
     getTask,
+    listTasks,
   } satisfies ExternalMcpRepositoryShape;
 });
 

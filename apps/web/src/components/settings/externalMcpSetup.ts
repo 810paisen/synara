@@ -201,6 +201,9 @@ export function describeExternalMcpPermissions(
   if (capabilities.includes("tasks:message")) {
     descriptions.push(translate("settings:externalPermission_sendMessages"));
   }
+  if (capabilities.includes("tasks:approve")) {
+    descriptions.push(translate("settings:externalPermission_approve"));
+  }
   if (capabilities.includes("runtime:local")) {
     descriptions.push(translate("settings:externalPermission_local"));
   }

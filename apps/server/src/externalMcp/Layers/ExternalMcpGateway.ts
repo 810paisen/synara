@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  ApprovalRequestId,
   CommandId,
   EXTERNAL_MCP_DEFAULT_WAIT_MS,
   EXTERNAL_MCP_MAX_MESSAGE_CHARS,
@@ -8,7 +9,9 @@ import {
   EXTERNAL_MCP_MAX_REQUEST_ID_LENGTH,
   EXTERNAL_MCP_MAX_WAIT_MS,
   ExternalMcpCreateTaskInput,
+  ExternalMcpListTasksInput,
   ExternalMcpReadTaskInput,
+  ExternalMcpRespondApprovalInput,
   ExternalMcpSendMessageInput,
   ExternalMcpWaitTaskInput,
   MessageId,
@@ -72,6 +75,7 @@ import {
   ToolInputError,
 } from "../../agentGateway/toolInput.ts";
 import {
+  deriveAgentThreadStatus,
   summarizeThreadDetail,
   summarizeWaitThreadText,
 } from "../../agentGateway/threadSummary.ts";
@@ -81,6 +85,16 @@ import {
   terminalExternalMcpSessionStateForRun,
   waitForExternalMcpTaskState,
 } from "../waitForTask.ts";
+import {
+  EXTERNAL_MCP_LIST_TASKS_DEFAULT_LIMIT,
+  EXTERNAL_MCP_LIST_TASKS_MAX_LIMIT,
+  findOpenApproval,
+  latestAssistantReply,
+  mapExternalMcpApprovalDecision,
+  mapExternalMcpTaskStatus,
+  resolveExternalMcpTaskCwd,
+  summarizeExternalMcpPendingApprovals,
+} from "../taskControl.ts";
 import { ExternalMcpRepository } from "../Services/ExternalMcpRepository.ts";
 import {
   ExternalMcpError,
@@ -100,7 +114,7 @@ import {
 } from "../Services/ExternalMcpGateway.ts";
 
 const EXTERNAL_MCP_INSTRUCTIONS =
-  "This is Synara's loopback-only external integration. Call synara_overview first to discover the allowed projects (with on-disk paths), provider availability, and granted scopes. Call synara_capabilities with a projectId to choose an exact provider instanceId and model from the advertised catalog. Tools are restricted to the integration's allowed projects and scopes. Task creation is one task per stable requestId and defaults to a managed worktree with approval-required execution.";
+  "This is Synara's loopback-only external integration. Call synara_overview first to discover the allowed projects (with on-disk paths), provider availability, and granted scopes. Call synara_capabilities with a projectId to choose an exact provider instanceId and model from the advertised catalog. Tools are restricted to the integration's allowed projects and scopes. Task creation is one task per stable requestId and defaults to a managed worktree with approval-required execution. Use synara_list_tasks and synara_read_task to watch progress, pending approvals, and diffs. Approve or deny a pending request with synara_respond_approval when that scope is granted.";
 const MCP_MAX_BATCH_MESSAGES = 50;
 
 const providerInstanceAvailability = (
@@ -142,6 +156,8 @@ const decodeExternalCreateTask = Schema.decodeUnknownEffect(ExternalMcpCreateTas
 const decodeExternalSendMessage = Schema.decodeUnknownEffect(ExternalMcpSendMessageInput);
 const decodeExternalReadTask = Schema.decodeUnknownEffect(ExternalMcpReadTaskInput);
 const decodeExternalWaitTask = Schema.decodeUnknownEffect(ExternalMcpWaitTaskInput);
+const decodeExternalListTasks = Schema.decodeUnknownEffect(ExternalMcpListTasksInput);
+const decodeExternalRespondApproval = Schema.decodeUnknownEffect(ExternalMcpRespondApprovalInput);
 
 function externalErrorResult(error: unknown) {
   if (error instanceof GatewayToolError) return gatewayToolErrorResult(error);
@@ -441,7 +457,7 @@ export const makeExternalMcpGateway = Effect.gen(function* () {
     definition: {
       name: "synara_create_task",
       description:
-        "Create exactly one Synara task in an explicitly allowed project. requestId is a stable idempotency key and cannot be reused with a different plan. Defaults to a managed worktree and approval-required runtime.",
+        "Create exactly one Synara task in an explicitly allowed project. requestId is a stable idempotency key and cannot be reused with a different plan. Defaults to a managed worktree and approval-required runtime. Antigravity requires full-access; omit runtimeMode after granting runtime:full-access, or pass runtimeMode full-access.",
       inputSchema: {
         type: "object",
         properties: {
@@ -615,18 +631,53 @@ export const makeExternalMcpGateway = Effect.gen(function* () {
             }),
           ),
         );
-        return mcpToolResultJson(
-          summarizeThreadDetail({
-            thread: detail,
-            cursor: input.cursor,
-            messageLimit: input.messageLimit,
-            maxMessageChars: input.maxMessageChars,
-            messageIndex: input.messageIndex,
-            messageOffsetChars: input.messageOffsetChars,
-            messageId: input.messageId,
-            messageVersion: input.messageVersion,
-          }),
-        );
+        const summary = summarizeThreadDetail({
+          thread: detail,
+          cursor: input.cursor,
+          messageLimit: input.messageLimit,
+          maxMessageChars: input.maxMessageChars,
+          messageIndex: input.messageIndex,
+          messageOffsetChars: input.messageOffsetChars,
+          messageId: input.messageId,
+          messageVersion: input.messageVersion,
+        });
+        const project = yield* snapshotQuery
+          .getProjectShellById(detail.projectId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        const cwd = resolveExternalMcpTaskCwd({
+          workingDirectory: detail.workingDirectory,
+          worktreePath: detail.worktreePath,
+          workspaceRoot: Option.isSome(project) ? project.value.workspaceRoot : null,
+        });
+        const readDiffStats = (scope: "workingTree" | "branch") =>
+          cwd === null || typeof git.readDiffStats !== "function"
+            ? Effect.succeed(null)
+            : git.readDiffStats(cwd, scope).pipe(
+                Effect.map((stats) => ({
+                  additions: stats.additions,
+                  deletions: stats.deletions,
+                  fileCount: stats.fileCount,
+                })),
+                Effect.orElseSucceed(() => null),
+              );
+        const [workingTree, branch] = yield* Effect.all([
+          readDiffStats("workingTree"),
+          readDiffStats("branch"),
+        ]);
+        return mcpToolResultJson({
+          ...summary,
+          statusLabel: mapExternalMcpTaskStatus(detail),
+          latestAssistantReply: latestAssistantReply(detail),
+          pendingApprovals: summarizeExternalMcpPendingApprovals(detail),
+          diffSummary:
+            cwd === null
+              ? null
+              : {
+                  cwd,
+                  workingTree,
+                  branch,
+                },
+        });
       }).pipe(Effect.catch((error) => Effect.succeed(externalErrorResult(error)))),
   };
 
@@ -824,14 +875,165 @@ export const makeExternalMcpGateway = Effect.gen(function* () {
       }).pipe(Effect.catch((error) => Effect.succeed(externalErrorResult(error)))),
   };
 
+  const listTasksTool: ExternalTool = {
+    requiredCapability: "tasks:read",
+    definition: {
+      name: "synara_list_tasks",
+      description:
+        "List permitted Synara tasks with manager-facing status: running, waiting_for_approval, done, or failed. Without tasks:read-project this returns only tasks created by this integration.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          projectId: { type: "string" },
+          status: {
+            type: "string",
+            enum: ["running", "waiting_for_approval", "done", "failed"],
+          },
+          includeArchived: { type: "boolean" },
+          limit: { type: "integer", minimum: 1, maximum: EXTERNAL_MCP_LIST_TASKS_MAX_LIMIT },
+        },
+        additionalProperties: false,
+      },
+      annotations: {
+        title: "List permitted Synara tasks",
+        ...READ_ONLY_TOOL_ANNOTATIONS,
+      },
+    },
+    handler: (args, context) =>
+      Effect.gen(function* () {
+        const input = yield* decodeExternalListTasks(args).pipe(
+          Effect.mapError((cause) => new ToolInputError(errorText(cause))),
+        );
+        if (input.projectId) yield* externalMcp.assertProject(context.client, input.projectId);
+        const snapshot = yield* snapshotQuery.getShellSnapshot();
+        const ownedThreadIds = context.client.capabilities.has("tasks:read-project")
+          ? null
+          : new Set(
+              (yield* externalRepository.listTasks(context.client.integration.integrationId)).map(
+                (task) => task.threadId,
+              ),
+            );
+        const includeArchived = input.includeArchived === true;
+        const limit = Math.max(
+          1,
+          Math.min(
+            input.limit ?? EXTERNAL_MCP_LIST_TASKS_DEFAULT_LIMIT,
+            EXTERNAL_MCP_LIST_TASKS_MAX_LIMIT,
+          ),
+        );
+        const matching = snapshot.threads
+          .filter((thread) => context.client.allowedProjectIds.has(thread.projectId))
+          .filter((thread) => (input.projectId ? thread.projectId === input.projectId : true))
+          .filter((thread) => (ownedThreadIds ? ownedThreadIds.has(thread.id) : true))
+          .filter((thread) => (includeArchived ? true : (thread.archivedAt ?? null) === null))
+          .map((thread) => ({
+            threadId: thread.id,
+            projectId: thread.projectId,
+            title: thread.title,
+            provider: thread.modelSelection.provider,
+            model: thread.modelSelection.model,
+            status: mapExternalMcpTaskStatus(thread),
+            derivedStatus: deriveAgentThreadStatus(thread),
+            latestTurnState: thread.latestTurn?.state ?? null,
+            archived: (thread.archivedAt ?? null) !== null,
+            updatedAt: thread.updatedAt,
+          }))
+          .filter((thread) => (input.status ? thread.status === input.status : true))
+          .toSorted((left, right) => (left.updatedAt < right.updatedAt ? 1 : -1));
+        return mcpToolResultJson({
+          tasks: matching.slice(0, limit),
+          totalMatching: matching.length,
+        });
+      }).pipe(Effect.catch((error) => Effect.succeed(externalErrorResult(error)))),
+  };
+
+  const respondApprovalTool: ExternalTool = {
+    requiredCapability: "tasks:approve",
+    definition: {
+      name: "synara_respond_approval",
+      description:
+        "Approve or deny one pending approval on a permitted task. Pass requestId from synara_read_task pendingApprovals. approve maps to accept; deny maps to decline.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          threadId: { type: "string" },
+          requestId: { type: "string" },
+          decision: {
+            type: "string",
+            enum: ["approve", "deny", "accept", "decline", "acceptForSession", "cancel"],
+          },
+          lifecycleGeneration: { type: "string" },
+        },
+        required: ["threadId", "requestId", "decision"],
+        additionalProperties: false,
+      },
+      annotations: {
+        title: "Respond to a Synara approval",
+        ...WRITE_TOOL_ANNOTATIONS,
+      },
+    },
+    handler: (args, context) =>
+      Effect.gen(function* () {
+        const input = yield* decodeExternalRespondApproval(args).pipe(
+          Effect.mapError((cause) => new ToolInputError(errorText(cause))),
+        );
+        yield* externalMcp.assertTaskRead(context.client, input.threadId);
+        const detail = yield* snapshotQuery.getThreadDetailById(input.threadId).pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                Effect.fail(new ToolInputError(`Thread "${input.threadId}" was not found.`)),
+              onSome: Effect.succeed,
+            }),
+          ),
+        );
+        yield* externalMcp.assertProject(context.client, detail.projectId);
+        if (detail.archivedAt || detail.parentThreadId !== null) {
+          return yield* Effect.fail(
+            new ToolInputError("Cannot respond to approvals on archived tasks or subagents."),
+          );
+        }
+        const pending = findOpenApproval(detail, input.requestId, input.lifecycleGeneration);
+        if (!pending) {
+          return yield* Effect.fail(
+            new ToolInputError(
+              `No open approval "${input.requestId}" was found on task "${input.threadId}".`,
+            ),
+          );
+        }
+        yield* context.assertActive();
+        const decision = mapExternalMcpApprovalDecision(input.decision);
+        const lifecycleGeneration =
+          input.lifecycleGeneration ?? pending.lifecycleGeneration ?? undefined;
+        yield* orchestrationEngine.dispatch({
+          type: "thread.approval.respond",
+          commandId: CommandId.makeUnsafe(
+            `external:${context.principal.integrationId}:${input.threadId}:${input.requestId}:approval`,
+          ),
+          threadId: input.threadId,
+          requestId: ApprovalRequestId.makeUnsafe(input.requestId),
+          ...(lifecycleGeneration ? { lifecycleGeneration } : {}),
+          decision,
+          createdAt: gatewayIsoNow(),
+        });
+        return mcpToolResultJson({
+          threadId: input.threadId,
+          requestId: input.requestId,
+          decision,
+        });
+      }).pipe(Effect.catch((error) => Effect.succeed(externalErrorResult(error)))),
+  };
+
   const tools: ReadonlyArray<ExternalTool> = [
     overviewTool,
     capabilitiesTool,
     projectsTool,
+    listTasksTool,
     createTaskTool,
     waitTaskTool,
     readTaskTool,
     sendMessageTool,
+    respondApprovalTool,
   ];
   const toolsByName = new Map(tools.map((tool) => [tool.definition.name, tool]));
 
